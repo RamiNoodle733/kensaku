@@ -18,6 +18,8 @@ const rows = Array.from({ length: 130 }, (_, i) => {
   };
 });
 const offsets: number[] = [];
+/* Set to make a new search under any other sort fail, keeping the old rows. */
+let failOtherSorts = false;
 
 vi.mock("react-i18next", () => {
   const t = (key: string) => key;
@@ -28,11 +30,12 @@ vi.mock("./hooks/useLanguage", () => ({ useLanguage: () => undefined }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: () => Promise.resolve("1.0.0") }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: async (cmd: string, args?: { offset?: number }) => {
+  invoke: async (cmd: string, args?: { offset?: number; sort?: string }) => {
     if (cmd === "is_setup_complete") return true;
     if (cmd === "last_query") return "report";
     if (cmd === "search") {
       const offset = args?.offset ?? 0;
+      if (failOtherSorts && args?.offset == null && args?.sort !== "best") throw new Error("down");
       offsets.push(offset);
       return {
         results: rows.slice(offset, offset + PAGE), seq: 0, active_filters: [], hints: [],
@@ -69,6 +72,7 @@ describe("category chips", () => {
 
   beforeEach(async () => {
     offsets.length = 0;
+    failOtherSorts = false;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -100,6 +104,22 @@ describe("category chips", () => {
   it("does not page through everything for a category without matches", async () => {
     act(() => chip("image").click());
     await settle();
+
+    expect(offsets).toEqual([0]);
+    expect(container.textContent).toContain("noResultsNothing");
+  });
+
+  it("does not page the old rows after a new sort failed to load", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    failOtherSorts = true;
+    act(() => container.querySelector<HTMLElement>('[aria-label="sort.label"]')!.click());
+    act(() => container.querySelectorAll<HTMLElement>('[role="option"]')[1].click());
+    await settle();
+    expect(logged).toHaveBeenCalled();
+
+    act(() => chip("folder").click());
+    await settle();
+    logged.mockRestore();
 
     expect(offsets).toEqual([0]);
     expect(container.textContent).toContain("noResultsNothing");

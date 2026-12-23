@@ -262,6 +262,9 @@ function App() {
   /** Sort that produced the rows, so a page is never fetched against them
    *  under a different one. */
   const resultsSortRef = useRef("");
+  /** Bumped when a search replaces the rows, so a page requested against the
+   *  old list is never appended to the new one. */
+  const resultsGenRef = useRef(0);
   /** Query at the time the current effect run scheduled its requests —
    *  snippet merges are discarded if the user has typed since. */
   const queryRef = useRef(query);
@@ -424,6 +427,7 @@ function App() {
           }
           resultsQueryRef.current = query.trim();
           resultsSortRef.current = sort;
+          resultsGenRef.current += 1;
           setResults(merged);
           setTotal(res.total ?? merged.length);
           setActiveFilters(res.active_filters);
@@ -571,16 +575,25 @@ function App() {
   const loadedRef = useRef(results);
   loadedRef.current = results;
 
+  /* False while the rows still belong to the previous query or sort, or after
+     the search that should have replaced them failed. */
+  const rowsAreCurrent =
+    resultsQueryRef.current === query.trim() && resultsSortRef.current === sort;
+
   const loadMore = useCallback(async () => {
     if (loadingRef.current || !query.trim() || exhaustedKey === pageKey) return;
+    // The offset is the number of loaded rows, so they have to be this list's.
+    if (resultsQueryRef.current !== query.trim() || resultsSortRef.current !== sort) return;
     loadingRef.current = true;
     setLoadingMore(true);
     const requestKey = pageKey;
+    const requestGen = resultsGenRef.current;
     try {
       const offset = loadedRef.current.length;
       const res = await invoke<SearchResponse>("search", { query: query.trim(), sort, offset });
-      // Discard a page for a query or sort the user has already left.
-      if (queryRef.current !== query || resultsSortRef.current !== sort) return;
+      // Discard a page for a query the user has left or a list that has since
+      // been replaced.
+      if (queryRef.current !== query || resultsGenRef.current !== requestGen) return;
       // Counted here: React may run a state updater after this function
       // moves on, so a count taken inside one can still read zero.
       const loaded = new Set(loadedRef.current.map((r) => r.path));
@@ -879,6 +892,7 @@ function App() {
       count > 0 && !facetExclude.has(id) && (facetInclude.size === 0 || facetInclude.has(id)),
   );
   const filterPending =
+    rowsAreCurrent &&
     chipsHaveMatch &&
     results.length > 0 &&
     displayResults.length === 0 &&
@@ -886,7 +900,6 @@ function App() {
     exhaustedKey !== pageKey;
   useEffect(() => {
     if (!filterPending || loadingMore) return;
-    if (resultsQueryRef.current !== query.trim() || resultsSortRef.current !== sort) return;
     loadMore();
   }, [filterPending, loadingMore, results, query, sort, loadMore]);
   // The list keyboard navigation operates over — search results while a query
@@ -1557,7 +1570,7 @@ function App() {
                       list={view === "list"}
                       insetTop={barHeight}
                       selectedIndex={selectedIndex}
-                      hasMore={results.length < total && exhaustedKey !== pageKey}
+                      hasMore={rowsAreCurrent && results.length < total && exhaustedKey !== pageKey}
                       loading={loadingMore}
                       onNearEnd={loadMore}
                       onColumns={(cols) => {
