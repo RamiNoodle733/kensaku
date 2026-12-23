@@ -262,8 +262,8 @@ function App() {
   /** Sort that produced the rows, so a page is never fetched against them
    *  under a different one. */
   const resultsSortRef = useRef("");
-  /** Bumped when a search replaces the rows, so a page requested against the
-   *  old list is never appended to the new one. */
+  /** Bumped when the rows are replaced or cleared, so a page requested against
+   *  the old list is never appended to the new one. */
   const resultsGenRef = useRef(0);
   /** Query at the time the current effect run scheduled its requests —
    *  snippet merges are discarded if the user has typed since. */
@@ -375,6 +375,7 @@ function App() {
     const trimmed = query.trim();
     if (trimmed === "") {
       resultsQueryRef.current = "";
+      resultsGenRef.current += 1;
       setResults([]);
       setActiveFilters([]);
       setHints([]);
@@ -387,6 +388,7 @@ function App() {
 
     if (query.trim().startsWith("/")) {
       resultsQueryRef.current = "";
+      resultsGenRef.current += 1;
       setResults([]);
       setActiveFilters([]);
       setHints([]);

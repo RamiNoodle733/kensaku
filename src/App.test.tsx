@@ -20,6 +20,8 @@ const rows = Array.from({ length: 130 }, (_, i) => {
 const offsets: number[] = [];
 /* Set to make a new search under any other sort fail, keeping the old rows. */
 let failOtherSorts = false;
+/* Set to keep further pages waiting until the test releases them. */
+let pageGate: Promise<void> | null = null;
 
 vi.mock("react-i18next", () => {
   const t = (key: string) => key;
@@ -37,6 +39,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       const offset = args?.offset ?? 0;
       if (failOtherSorts && args?.offset == null && args?.sort !== "best") throw new Error("down");
       offsets.push(offset);
+      if (offset > 0 && pageGate) await pageGate;
       return {
         results: rows.slice(offset, offset + PAGE), seq: 0, active_filters: [], hints: [],
         search_time_ms: 1, total: rows.length, mode: "ranked", interpretation: [],
@@ -73,6 +76,7 @@ describe("category chips", () => {
   beforeEach(async () => {
     offsets.length = 0;
     failOtherSorts = false;
+    pageGate = null;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -123,5 +127,31 @@ describe("category chips", () => {
 
     expect(offsets).toEqual([0]);
     expect(container.textContent).toContain("noResultsNothing");
+  });
+
+  it.each([
+    ["cleared", ""],
+    ["replaced by a command", "/"],
+  ])("drops a page that arrives after the query was %s", async (_, next) => {
+    let release = () => {};
+    pageGate = new Promise((resolve) => { release = resolve; });
+    act(() => chip("folder").click());
+    await settle();
+    expect(offsets).toEqual([0, 50]);
+
+    const input = container.querySelector("input")!;
+    act(() => {
+      // React ignores a value set through its own patched setter.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, next);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    expect(input.value).toBe(next);
+    expect(container.textContent).not.toContain("report-");
+
+    release();
+    await settle();
+    expect(offsets).toEqual([0, 50]);
+    expect(container.textContent).not.toContain("report-");
   });
 });
